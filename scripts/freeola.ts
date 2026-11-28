@@ -1,4 +1,3 @@
-
 const BROKER_URL = "https://haignet.co.uk/fuel-csv.php";
 const EXPECTED_S3_HOST = "ff-raw-data-bronze-ics-prod.s3.eu-west-2.amazonaws.com";
 
@@ -23,9 +22,7 @@ interface BrokerResponse {
 }
 
 function getString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim()
-    ? value.trim()
-    : undefined;
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 /**
@@ -51,11 +48,7 @@ export async function getFreshCsvDownload(): Promise<FreshCsvDownload> {
       signal: AbortSignal.timeout(60_000),
     });
   } catch (error) {
-    throw new Error(
-      `Could not contact Freeola: ${
-        error instanceof Error ? error.message : "network error"
-      }`,
-    );
+    throw new Error(`Could not contact Freeola: ${error instanceof Error ? error.message : "network error"}`,);
   }
 
   const body = await response.text();
@@ -72,28 +65,17 @@ export async function getFreshCsvDownload(): Promise<FreshCsvDownload> {
     const reason = getString(payload?.error) ?? "request_failed";
     const message = getString(payload?.message);
 
-    throw new Error(
-      `Freeola returned HTTP ${response.status}: ${reason}` +
-        (message ? ` — ${message}` : ""),
-    );
+    throw new Error(`Freeola returned HTTP ${response.status}: ${reason}` +  (message ? ` — ${message}` : ""),);
   }
 
   if (!payload) {
-    throw new Error(
-      "Freeola returned a successful HTTP status but invalid JSON.",
-    );
+    throw new Error("Freeola returned a successful HTTP status but invalid JSON.",);
   }
 
-  const redirectUrl =
-    getString(payload.redirectUrl) ??
-    getString(payload.data?.redirectUrl);
+  const redirectUrl = getString(payload.redirectUrl) ?? getString(payload.data?.redirectUrl);
 
   if (!redirectUrl) {
-    throw new Error(
-      `Freeola returned no download URL: ${
-        getString(payload.error) ?? "missing_download_url"
-      }`,
-    );
+    throw new Error(`Freeola returned no download URL: ${getString(payload.error) ?? "missing_download_url"}`,);
   }
 
   let url: URL;
@@ -104,18 +86,11 @@ export async function getFreshCsvDownload(): Promise<FreshCsvDownload> {
     throw new Error("Freeola returned an invalid download URL.");
   }
 
-  if (
-    url.protocol !== "https:" ||
-    url.hostname !== EXPECTED_S3_HOST
-  ) {
-    throw new Error(
-      "Freeola returned a URL outside the expected HTTPS S3 host.",
-    );
+  if (url.protocol !== "https:" || url.hostname !== EXPECTED_S3_HOST) {
+    throw new Error("Freeola returned a URL outside the expected HTTPS S3 host.",);
   }
 
-  const generatedAt =
-    getString(payload.generated_at) ??
-    getString(payload.data?.generated_at);
+  const generatedAt = getString(payload.generated_at) ?? getString(payload.data?.generated_at);
 
   if (generatedAt && Number.isNaN(Date.parse(generatedAt))) {
     throw new Error("Freeola returned an invalid generation timestamp.");
@@ -148,11 +123,7 @@ if (import.meta.main) {
 
     // Deliberately do not print result.redirectUrl.
   } catch (error) {
-    console.error(
-      `Freeola test failed: ${
-        error instanceof Error ? error.message : "unknown error"
-      }`,
-    );
+    console.error(`Freeola test failed: ${error instanceof Error ? error.message : "unknown error"}`,);
 
     process.exitCode = 1;
   }
