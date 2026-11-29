@@ -13,7 +13,7 @@ jobs:
     - name: Install Playwright Browsers
       run: bunx playwright install --with-deps
     - name: Run Playwright tests
-      run: bunx playwright test
+      run: bunx --bun playwright test
     - uses: actions/upload-artifact@v7
       if: ${{ !cancelled() }}
       with:
