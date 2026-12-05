@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   deploy:
-    runs-on: ubuntu-slim
+    runs-on: ${{ vars.RUNS_ON }}
 
     steps:
       - name: Checkout repository
