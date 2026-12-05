@@ -5,8 +5,7 @@ on:
 
 jobs:
   test-freeola:
-    runs-on: ubuntu-slim
-
+    runs-on: ${{ vars.RUNS_ON }}
     steps:
       - name: Test Freeola fuel.php with FREEOLA token
         env:
