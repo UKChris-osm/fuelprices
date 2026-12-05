@@ -1,0 +1,39 @@
+
+name: Count Available Workflow Runs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+jobs:
+  Count-Workflow-Runs:
+    runs-on: ${{ vars.RUNS_ON }}
+
+    steps:
+      - name: Scan workflows and runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Scanning repository: $GITHUB_REPOSITORY"
+          echo ""
+
+          # Count workflow definitions
+          workflow_count=$(gh api --paginate \
+            --jq '.workflows[] | .id' \
+            "repos/$GITHUB_REPOSITORY/actions/workflows?per_page=100" \
+            | wc -l | tr -d ' ')
+
+          # Count all available workflow runs
+          run_count=$(gh api --paginate \
+            --jq '.workflow_runs | length' \
+            "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100" \
+            | awk '{total += $1} END {print total+0}')
+
+          echo "================================"
+          echo "WORKFLOW INVENTORY"
+          echo "================================"
+          echo "Workflow definitions: $workflow_count"
+          echo "Workflow runs:        $run_count"
+          echo "================================"
