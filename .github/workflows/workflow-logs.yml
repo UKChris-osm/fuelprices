@@ -18,48 +18,63 @@ jobs:
         run: |
           set -euo pipefail
 
-          cutoff=$(date -u -d '7 days ago' '+%Y-%m-%dT%H:%M:%SZ')
+          cutoff=$(date -u -d '48 hours ago' '+%Y-%m-%dT%H:%M:%SZ')
 
           ready=0
-          keep=0
+          failures=0
+          recent=0
+          unfinished=0
 
           echo "Scanning workflow runs..."
           echo "Cutoff: $cutoff"
           echo
 
           while IFS=$'\t' read -r run_id created_at status conclusion; do
-            if [[ "$status" == "completed" && "$created_at" < "$cutoff" ]]; then
+
+            if [[ "$status" != "completed" ]]; then
+              ((unfinished+=1))
+
+            elif [[ "$conclusion" == "failure" ]]; then
+              ((failures+=1))
+
+            elif [[ "$created_at" < "$cutoff" ]]; then
               ((ready+=1))
+
             else
-              ((keep+=1))
+              ((recent+=1))
             fi
+
           done < <(
             gh api --paginate \
               --jq '.workflow_runs[] | [.id, .created_at, .status, (.conclusion // "none")] | @tsv' \
               "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100"
           )
 
-          total=$((ready + keep))
+          total=$((ready + failures + recent + unfinished))
 
           echo "Workflow run cleanup preview"
           echo "----------------------------"
           echo "Ready to delete: $ready"
-          echo "Do not delete:   $keep"
-          echo "Total scanned:   $total"
+          echo "Protected failures: $failures"
+          echo "Recent runs: $recent"
+          echo "Unfinished runs: $unfinished"
+          echo "Total scanned: $total"
           echo
           echo "DRY RUN ONLY - no workflow runs have been deleted."
 
           {
             echo "## Workflow Run Cleanup Dry Run"
             echo
-            echo "Runs older than seven days are eligible only if they have completed."
+            echo "**Retention period:** 48 hours"
             echo
             echo "**Cutoff:** \`$cutoff\`"
             echo
-            echo "| Category | Runs | Rule |"
+            echo "| Category | Runs | Treatment |"
             echo "|:---|---:|:---|"
-            echo "| Ready to delete | $ready | Completed and older than 7 days |"
-            echo "| Do not delete | $keep | Recent or not completed |"
+            echo "| Ready to delete | $ready | Completed, older than 48 hours, not failed |"
+            echo "| Protected failures | $failures | Retained indefinitely |"
+            echo "| Recent runs | $recent | Retained for 48 hours |"
+            echo "| Unfinished runs | $unfinished | Never deleted while unfinished |"
             echo "| **Total scanned** | **$total** | |"
             echo
             echo "> Dry run only. Nothing has been deleted."
