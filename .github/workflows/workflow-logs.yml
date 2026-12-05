@@ -3,15 +3,23 @@ name: 0 - Workflow Run Cleanup
 on:
   workflow_dispatch:
     inputs:
-      confirm_delete:
-        description: 'Actually delete eligible workflow runs (leave unchecked for a dry run)'
+      delete_mode:
+        description: 'Choose which completed workflow runs to delete'
+        type: choice
         required: true
+        default: 'Delete older than 48 hours (except fail)'
+        options:
+          - 'Delete older than 48 hours (except fail)'
+          - 'Delete all (except fail)'
+          - 'Delete all (including fail)'
+      dry_run:
+        description: 'Preview only — untick to actually delete runs'
         type: boolean
-        default: false
+        required: true
+        default: true
 
 permissions:
   actions: write
-  contents: none
 
 jobs:
   cleanup:
@@ -19,152 +27,190 @@ jobs:
 
     steps:
       - name: Analyse and clean up workflow runs
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CONFIRM_DELETE: ${{ inputs.confirm_delete }}
-        shell: bash
+          DELETE_MODE: ${{ inputs.delete_mode }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
 
           cutoff=$(date -u -d '48 hours ago' '+%Y-%m-%dT%H:%M:%SZ')
 
-          ready=0
+          eligible=0
           failures=0
           recent=0
           unfinished=0
+          total_completed=0
           deleted=0
           skipped=0
           errors=0
 
-          declare -a candidate_ids=()
-          declare -A candidate_names=()
-          declare -A candidate_dates=()
-          declare -A candidate_urls=()
+          candidate_ids=()
+          candidate_names=()
+          candidate_dates=()
+          candidate_urls=()
+
+          result_rows=""
 
           echo "Scanning workflow runs..."
+          echo "Mode: $DELETE_MODE"
+          echo "Dry run: $DRY_RUN"
           echo "Cutoff: $cutoff"
           echo
 
+          runs=$(gh api --paginate \
+            --jq '.workflow_runs[] | [.id, .name, .updated_at, .status, (.conclusion // "none"), .html_url] | @tsv' \
+            "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100")
+
           while IFS=$'\t' read -r run_id name updated_at status conclusion url; do
+            [[ -z "$run_id" ]] && continue
 
             if [[ "$status" != "completed" ]]; then
-              unfinished=$((unfinished + 1))
-
-            elif [[ "$conclusion" == "failure" ]]; then
-              failures=$((failures + 1))
-
-            elif [[ "$updated_at" < "$cutoff" ]]; then
-              ready=$((ready + 1))
-
-              candidate_ids+=("$run_id")
-              candidate_names["$run_id"]="$name"
-              candidate_dates["$run_id"]="${updated_at%%T*}"
-              candidate_urls["$run_id"]="$url"
-
-            else
-              recent=$((recent + 1))
+              ((unfinished+=1))
+              continue
             fi
 
-          done < <(
-            gh api --paginate \
-              --jq '.workflow_runs[] | [.id, .name, .updated_at, .status, (.conclusion // "none"), .html_url] | @tsv' \
-              "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100"
-          )
+            ((total_completed+=1))
 
-          total=$((ready + failures + recent + unfinished))
+            if [[ "$conclusion" == "failure" ]]; then
+              ((failures+=1))
 
-          echo "Workflow run cleanup"
-          echo "--------------------"
-          echo "Eligible for deletion: $ready"
-          echo "Protected failures: $failures"
+              if [[ "$DELETE_MODE" != "Delete all (including fail)" ]]; then
+                continue
+              fi
+            fi
+
+            if [[ "$DELETE_MODE" == "Delete older than 48 hours (except fail)" ]]; then
+              if [[ "$updated_at" < "$cutoff" ]]; then
+                :
+              else
+                ((recent+=1))
+                continue
+              fi
+            fi
+
+            candidate_ids+=("$run_id")
+            candidate_names+=("$name")
+            candidate_dates+=("${updated_at%%T*}")
+            candidate_urls+=("$url")
+
+            ((eligible+=1))
+
+          done <<< "$runs"
+
+          echo "Eligible for deletion: $eligible"
+          echo "Completed failures: $failures"
           echo "Recent runs: $recent"
           echo "Unfinished runs: $unfinished"
-          echo "Total scanned: $total"
+          echo "Completed runs scanned: $total_completed"
           echo
-
-          if [[ "$CONFIRM_DELETE" != "true" ]]; then
-            echo "DRY RUN ONLY - no workflow runs have been deleted."
-          else
-            echo "DELETION ENABLED - rechecking each eligible run."
-          fi
 
           {
             echo "## Workflow Run Cleanup"
             echo
-            echo "**Retention period:** 48 hours after completion"
+            echo "**Deletion mode:** $DELETE_MODE"
             echo
-            echo "**Cutoff:** \`$cutoff\`"
+            echo "**Dry run:** $DRY_RUN"
+            echo
+            echo "**48-hour cutoff:** \`$cutoff\`"
             echo
             echo "| Category | Runs | Treatment |"
             echo "|:---|---:|:---|"
-            echo "| Eligible for deletion | $ready | Completed over 48 hours ago, not failed |"
-            echo "| Protected failures | $failures | Retained indefinitely |"
-            echo "| Recent runs | $recent | Retained for 48 hours after completion |"
-            echo "| Unfinished runs | $unfinished | Never deleted while unfinished |"
-            echo "| **Total scanned** | **$total** | |"
+            echo "| Eligible for deletion | $eligible | Matches selected policy |"
+            echo "| Completed failures | $failures | Protected unless including fail is selected |"
+            echo "| Recent runs | $recent | Retained under 48-hour policy |"
+            echo "| Unfinished runs | $unfinished | Always protected |"
+            echo "| **Completed runs scanned** | **$total_completed** | |"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [[ "$ready" -gt 0 ]]; then
-            if [[ "$CONFIRM_DELETE" == "true" ]]; then
-              echo "### Deletion results" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "### Runs that would be deleted" >> "$GITHUB_STEP_SUMMARY"
-            fi
+          if [[ "$DRY_RUN" == "true" ]]; then
 
-            echo >> "$GITHUB_STEP_SUMMARY"
-            echo "| Workflow | Completion date (UTC) | Run ID | Result |" >> "$GITHUB_STEP_SUMMARY"
-            echo "|:---|:---|---:|:---|" >> "$GITHUB_STEP_SUMMARY"
+            echo "DRY RUN ONLY - no workflow runs will be deleted."
 
-            for run_id in "${candidate_ids[@]}"; do
-              name="${candidate_names[$run_id]}"
-              run_date="${candidate_dates[$run_id]}"
-              url="${candidate_urls[$run_id]}"
+            {
+              echo "### Preview: runs that would be deleted"
+              echo
+              if [[ "$eligible" -gt 0 ]]; then
+                echo "| Workflow | Completion date (UTC) | Run ID | Link |"
+                echo "|:---|:---|---:|:---|"
 
-              if [[ "$CONFIRM_DELETE" != "true" ]]; then
-                echo "| $name | $run_date | $run_id | Would delete |" >> "$GITHUB_STEP_SUMMARY"
+                for i in "${!candidate_ids[@]}"; do
+                  echo "| ${candidate_names[$i]} | ${candidate_dates[$i]} | ${candidate_ids[$i]} | [View run](${candidate_urls[$i]}) |"
+                done
+              else
+                echo "No completed runs match the selected policy."
+              fi
+
+              echo
+              echo "> **Dry run only.** Nothing has been deleted."
+            } >> "$GITHUB_STEP_SUMMARY"
+
+          else
+
+            echo "Deletion enabled. Rechecking each candidate..."
+
+            for i in "${!candidate_ids[@]}"; do
+              run_id="${candidate_ids[$i]}"
+              name="${candidate_names[$i]}"
+              url="${candidate_urls[$i]}"
+
+              echo "Rechecking run $run_id..."
+
+              if ! details=$(gh api \
+                --jq '[.name, .updated_at, .status, (.conclusion // "none"), .html_url] | @tsv' \
+                "repos/$GITHUB_REPOSITORY/actions/runs/$run_id"); then
+
+                ((errors+=1))
+                result_rows+="| $name | Unknown | $run_id | Error during recheck |"$'\n'
                 continue
               fi
 
-              # Recheck the run immediately before attempting deletion.
-              details=$(gh api \
-                "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" \
-                --jq '[.status, (.conclusion // "none"), .updated_at] | @tsv') || {
-                  errors=$((errors + 1))
-                  echo "| $name | $run_date | $run_id | Recheck failed |" >> "$GITHUB_STEP_SUMMARY"
-                  continue
-                }
+              IFS=$'\t' read -r current_name current_updated current_status current_conclusion current_url <<< "$details"
 
-              IFS=$'\t' read -r status conclusion updated_at <<< "$details"
+              current_date="${current_updated%%T*}"
+              skip_reason=""
 
-              # Protect anything that is no longer eligible.
-              if [[ "$status" != "completed" ]] ||
-                 [[ "$conclusion" == "failure" ]] ||
-                 [[ "$updated_at" > "$cutoff" ]]; then
+              if [[ "$current_status" != "completed" ]]; then
+                skip_reason="No longer completed"
+              elif [[ "$current_conclusion" == "failure" && "$DELETE_MODE" != "Delete all (including fail)" ]]; then
+                skip_reason="Failure protected"
+              elif [[ "$DELETE_MODE" == "Delete older than 48 hours (except fail)" && ! "$current_updated" < "$cutoff" ]]; then
+                skip_reason="Within 48-hour retention"
+              fi
 
-                skipped=$((skipped + 1))
-                echo "| $name | $run_date | $run_id | Skipped - no longer eligible |" >> "$GITHUB_STEP_SUMMARY"
+              if [[ -n "$skip_reason" ]]; then
+                ((skipped+=1))
+                result_rows+="| $current_name | $current_date | $run_id | Skipped: $skip_reason |"$'\n'
                 continue
               fi
 
-              # Delete the entire workflow run, not just its logs.
               if gh api --method DELETE \
                 "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" >/dev/null; then
 
-                deleted=$((deleted + 1))
-                echo "| $name | $run_date | $run_id | Deleted |" >> "$GITHUB_STEP_SUMMARY"
+                ((deleted+=1))
+                result_rows+="| $current_name | $current_date | $run_id | Deleted |"$'\n'
+                echo "Deleted run $run_id"
 
               else
-                errors=$((errors + 1))
-                echo "| $name | $run_date | $run_id | Deletion failed |" >> "$GITHUB_STEP_SUMMARY"
+                ((errors+=1))
+                result_rows+="| $current_name | $current_date | $run_id | Deletion error |"$'\n'
+                echo "ERROR deleting run $run_id"
               fi
             done
-          else
-            echo "No runs currently meet the deletion criteria." >> "$GITHUB_STEP_SUMMARY"
-          fi
 
-          if [[ "$CONFIRM_DELETE" == "true" ]]; then
             {
+              echo "### Deletion results"
+              echo
+              if [[ -n "$result_rows" ]]; then
+                echo "| Workflow | Completion date (UTC) | Run ID | Result |"
+                echo "|:---|:---|---:|:---|"
+                printf '%s' "$result_rows"
+              else
+                echo "No runs required deletion."
+              fi
+
               echo
               echo "### Final results"
               echo
@@ -173,12 +219,8 @@ jobs:
               echo "| Successfully deleted | $deleted |"
               echo "| Skipped after recheck | $skipped |"
               echo "| Errors | $errors |"
+              echo
+              echo "> Cleanup completed. Unfinished runs were protected."
             } >> "$GITHUB_STEP_SUMMARY"
-          fi
 
-          echo >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$CONFIRM_DELETE" == "true" ]]; then
-            echo "> Cleanup completed. Failed runs and unfinished runs were protected." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "> **Dry run only.** Nothing has been deleted. Tick the confirmation option to enable deletion." >> "$GITHUB_STEP_SUMMARY"
           fi
