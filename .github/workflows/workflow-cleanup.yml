@@ -14,6 +14,10 @@ on:
           - 'Delete all (except fail)'
           - 'Delete all (including fail)'
 
+  schedule:
+    - cron: "15 3 * * 1"
+      timezone: "Europe/London"
+
 permissions:
   actions: write
 
@@ -26,7 +30,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          DELETE_MODE: ${{ inputs.delete_mode }}
+          DELETE_MODE: ${{ github.event_name == 'schedule' && 'Delete older than 48 hours (except fail)' || inputs.delete_mode }}
         run: |
           set -euo pipefail
 
