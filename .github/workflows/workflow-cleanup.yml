@@ -7,7 +7,7 @@ on:
         description: 'Choose workflow deletion (can''t be undone)'
         type: choice
         required: true
-        default: 'Preview'
+        default: 'Delete older than 48 hours (except fail)'
         options:
           - 'Preview'
           - 'Delete older than 48 hours (except fail)'
