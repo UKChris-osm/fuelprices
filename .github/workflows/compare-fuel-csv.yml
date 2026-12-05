@@ -11,8 +11,7 @@ permissions:
 
 jobs:
   compare-csv:
-    runs-on: ubuntu-slim
-
+    runs-on: ${{ vars.RUNS_ON }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
