@@ -24,12 +24,13 @@ jobs:
           failures=0
           recent=0
           unfinished=0
+          delete_rows=""
 
           echo "Scanning workflow runs..."
           echo "Cutoff: $cutoff"
           echo
 
-          while IFS=$'\t' read -r run_id created_at status conclusion; do
+          while IFS=$'\t' read -r run_id name created_at status conclusion url; do
 
             if [[ "$status" != "completed" ]]; then
               ((unfinished+=1))
@@ -40,13 +41,17 @@ jobs:
             elif [[ "$created_at" < "$cutoff" ]]; then
               ((ready+=1))
 
+              run_date="${created_at%%T*}"
+
+              delete_rows+="| $name | $run_date | $run_id | [View run]($url) |"$'\n'
+
             else
               ((recent+=1))
             fi
 
           done < <(
             gh api --paginate \
-              --jq '.workflow_runs[] | [.id, .created_at, .status, (.conclusion // "none")] | @tsv' \
+              --jq '.workflow_runs[] | [.id, .name, .created_at, .status, (.conclusion // "none"), .html_url] | @tsv' \
               "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100"
           )
 
@@ -77,5 +82,15 @@ jobs:
             echo "| Unfinished runs | $unfinished | Never deleted while unfinished |"
             echo "| **Total scanned** | **$total** | |"
             echo
-            echo "> Dry run only. Nothing has been deleted."
+            echo "### Runs that would be deleted"
+            echo
+            if [[ "$ready" -gt 0 ]]; then
+              echo "| Workflow | Date (UTC) | Run ID | Link |"
+              echo "|:---|:---|---:|:---|"
+              printf '%s' "$delete_rows"
+            else
+              echo "No runs currently meet the deletion criteria."
+            fi
+            echo
+            echo "> **Dry run only.** Nothing has been deleted."
           } >> "$GITHUB_STEP_SUMMARY"
