@@ -1,5 +1,4 @@
-
-name: Count Available Workflow Runs
+name: 0 - Count Available Workflow Runs
 
 on:
   workflow_dispatch:
