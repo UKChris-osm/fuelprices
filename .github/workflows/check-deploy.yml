@@ -62,6 +62,10 @@ jobs:
         with:
           path: ./_site
 
+      # 7a. Allow artifact to settle (GitHub bug?)
+      - name: Wait 5 seconds
+        run: sleep 5
+
       # 8. Deploy website
       - name: Deploy to GitHub Pages
         id: deployment
