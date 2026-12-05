@@ -15,7 +15,7 @@ on:
           - 'Delete all (including fail)'
 
   schedule:
-    - cron: "15 3 * * 1"
+    - cron: "15 3 * * 3"
       timezone: "Europe/London"
 
 permissions:
