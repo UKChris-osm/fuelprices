@@ -1,4 +1,4 @@
-name: 0 -Count Available Workflow Runs
+name: 0 - Count Available Workflow Runs
 
 on:
   workflow_dispatch:
@@ -47,9 +47,38 @@ jobs:
                   }
                 }')
 
+          # Retrieve failed workflow runs
+          failed_runs=$(gh api --paginate \
+            --jq '.workflow_runs[]
+              | select(.conclusion == "failure")
+              | [.name, .created_at, (.id | tostring), .html_url]
+              | @tsv' \
+            "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100")
+
           echo "================================"
           echo "WORKFLOW INVENTORY"
           echo "================================"
           echo "Workflow definitions: $workflow_count"
           echo "$run_summary"
+
+          echo ""
+          echo "================================"
+          echo "FAILED WORKFLOW RUNS"
+          echo "================================"
+
+          if [ -z "$failed_runs" ]; then
+            echo "No failed workflow runs found."
+          else
+            while IFS=$'\t' read -r name created_at run_id url; do
+              date="${created_at%%T*}"
+
+              echo ""
+              echo "Workflow: $name"
+              echo "Date:     $date"
+              echo "Run ID:   $run_id"
+              echo "URL:      $url"
+            done <<< "$failed_runs"
+          fi
+
+          echo ""
           echo "================================"
