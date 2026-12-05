@@ -5,7 +5,7 @@ on:
 
 jobs:
   test-freeola:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
 
     steps:
       - name: Test Freeola fuel.php with FREEOLA token
