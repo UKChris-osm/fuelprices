@@ -6,7 +6,7 @@ on:
 
 jobs:
   Run-TypeScript-Check:
-    runs-on: {{ var.RUNS_ON }}
+    runs-on: ${{ var.RUNS_ON }}
 
     steps:
       - name: Checkout repository
