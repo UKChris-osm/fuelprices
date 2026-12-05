@@ -1,4 +1,4 @@
-name: 0 - Count Available Workflow Runs
+name: 0 -Count Available Workflow Runs
 
 on:
   workflow_dispatch:
@@ -24,15 +24,32 @@ jobs:
             "repos/$GITHUB_REPOSITORY/actions/workflows?per_page=100" \
             | wc -l | tr -d ' ')
 
-          # Count all available workflow runs
-          run_count=$(gh api --paginate \
-            --jq '.workflow_runs | length' \
+          # Count workflow runs by conclusion or current status
+          run_summary=$(gh api --paginate \
+            --jq '.workflow_runs[] | (.conclusion // .status)' \
             "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100" \
-            | awk '{total += $1} END {print total+0}')
+            | awk '
+                {
+                  total++
+                  counts[$0]++
+                  if ($0 == "success") passed++
+                  if ($0 == "failure") failed++
+                }
+                END {
+                  printf "Total runs:  %d\n", total
+                  printf "Passed:      %d\n", passed
+                  printf "Failed:      %d\n", failed
+                  printf "Other:       %d\n", total-passed-failed
+
+                  for (status in counts) {
+                    if (status != "success" && status != "failure")
+                      printf "%-13s %d\n", status ":", counts[status]
+                  }
+                }')
 
           echo "================================"
           echo "WORKFLOW INVENTORY"
           echo "================================"
           echo "Workflow definitions: $workflow_count"
-          echo "Workflow runs:        $run_count"
+          echo "$run_summary"
           echo "================================"
