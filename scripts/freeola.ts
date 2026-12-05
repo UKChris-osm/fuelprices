@@ -1,7 +1,7 @@
 const BROKER_URL = "https://haignet.co.uk/fuel-csv.php";
 const EXPECTED_S3_HOST = "ff-raw-data-bronze-ics-prod.s3.eu-west-2.amazonaws.com";
 
-export interface FreshCsvDownload {
+export interface FreshCsvDownload {k
   redirectUrl: string;
   generatedAt?: string;
   fileName?: string;
