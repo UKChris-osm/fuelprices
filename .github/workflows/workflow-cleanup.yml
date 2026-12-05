@@ -4,19 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       delete_mode:
-        description: 'Choose which completed workflow runs to delete'
+        description: 'Choose what to do with completed workflow runs'
         type: choice
         required: true
-        default: 'Delete older than 48 hours (except fail)'
+        default: 'Preview'
         options:
+          - 'Preview'
           - 'Delete older than 48 hours (except fail)'
           - 'Delete all (except fail)'
           - 'Delete all (including fail)'
-      dry_run:
-        description: 'Preview only — untick to actually delete runs'
-        type: boolean
-        required: true
-        default: true
 
 permissions:
   actions: write
@@ -31,7 +27,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DELETE_MODE: ${{ inputs.delete_mode }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
 
@@ -53,9 +48,17 @@ jobs:
 
           result_rows=""
 
+          # Preview uses the normal 48-hour policy.
+          if [[ "$DELETE_MODE" == "Preview" ]]; then
+            effective_mode="Delete older than 48 hours (except fail)"
+            preview=true
+          else
+            effective_mode="$DELETE_MODE"
+            preview=false
+          fi
+
           echo "Scanning workflow runs..."
-          echo "Mode: $DELETE_MODE"
-          echo "Dry run: $DRY_RUN"
+          echo "Selected mode: $DELETE_MODE"
           echo "Cutoff: $cutoff"
           echo
 
@@ -76,16 +79,17 @@ jobs:
             if [[ "$conclusion" == "failure" ]]; then
               ((failures+=1))
 
-              if [[ "$DELETE_MODE" != "Delete all (including fail)" ]]; then
+              if [[ "$effective_mode" != "Delete all (including fail)" ]]; then
                 continue
               fi
             fi
 
-            if [[ "$DELETE_MODE" == "Delete older than 48 hours (except fail)" ]]; then
-              if [[ "$updated_at" < "$cutoff" ]]; then
-                :
-              else
-                ((recent+=1))
+            if [[ "$updated_at" < "$cutoff" ]]; then
+              :
+            else
+              ((recent+=1))
+
+              if [[ "$effective_mode" == "Delete older than 48 hours (except fail)" ]]; then
                 continue
               fi
             fi
@@ -100,8 +104,8 @@ jobs:
           done <<< "$runs"
 
           echo "Eligible for deletion: $eligible"
-          echo "Completed failures: $failures"
-          echo "Recent runs: $recent"
+          echo "Protected failures: $failures"
+          echo "Runs within 48 hours: $recent"
           echo "Unfinished runs: $unfinished"
           echo "Completed runs scanned: $total_completed"
           echo
@@ -109,9 +113,7 @@ jobs:
           {
             echo "## Workflow Run Cleanup"
             echo
-            echo "**Deletion mode:** $DELETE_MODE"
-            echo
-            echo "**Dry run:** $DRY_RUN"
+            echo "**Selected mode:** $DELETE_MODE"
             echo
             echo "**48-hour cutoff:** \`$cutoff\`"
             echo
@@ -119,15 +121,15 @@ jobs:
             echo "|:---|---:|:---|"
             echo "| Eligible for deletion | $eligible | Matches selected policy |"
             echo "| Completed failures | $failures | Protected unless including fail is selected |"
-            echo "| Recent runs | $recent | Retained under 48-hour policy |"
+            echo "| Runs within 48 hours | $recent | Included or excluded according to selected mode |"
             echo "| Unfinished runs | $unfinished | Always protected |"
             echo "| **Completed runs scanned** | **$total_completed** | |"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [[ "$DRY_RUN" == "true" ]]; then
+          if [[ "$preview" == "true" ]]; then
 
-            echo "DRY RUN ONLY - no workflow runs will be deleted."
+            echo "PREVIEW ONLY - no workflow runs will be deleted."
 
             {
               echo "### Preview: runs that would be deleted"
@@ -140,11 +142,11 @@ jobs:
                   echo "| ${candidate_names[$i]} | ${candidate_dates[$i]} | ${candidate_ids[$i]} | [View run](${candidate_urls[$i]}) |"
                 done
               else
-                echo "No completed runs match the selected policy."
+                echo "No completed runs match the preview policy."
               fi
 
               echo
-              echo "> **Dry run only.** Nothing has been deleted."
+              echo "> **Preview only.** Nothing has been deleted."
             } >> "$GITHUB_STEP_SUMMARY"
 
           else
@@ -154,12 +156,11 @@ jobs:
             for i in "${!candidate_ids[@]}"; do
               run_id="${candidate_ids[$i]}"
               name="${candidate_names[$i]}"
-              url="${candidate_urls[$i]}"
 
               echo "Rechecking run $run_id..."
 
               if ! details=$(gh api \
-                --jq '[.name, .updated_at, .status, (.conclusion // "none"), .html_url] | @tsv' \
+                --jq '[.name, .updated_at, .status, (.conclusion // "none")] | @tsv' \
                 "repos/$GITHUB_REPOSITORY/actions/runs/$run_id"); then
 
                 ((errors+=1))
@@ -167,16 +168,16 @@ jobs:
                 continue
               fi
 
-              IFS=$'\t' read -r current_name current_updated current_status current_conclusion current_url <<< "$details"
+              IFS=$'\t' read -r current_name current_updated current_status current_conclusion <<< "$details"
 
               current_date="${current_updated%%T*}"
               skip_reason=""
 
               if [[ "$current_status" != "completed" ]]; then
                 skip_reason="No longer completed"
-              elif [[ "$current_conclusion" == "failure" && "$DELETE_MODE" != "Delete all (including fail)" ]]; then
+              elif [[ "$current_conclusion" == "failure" && "$effective_mode" != "Delete all (including fail)" ]]; then
                 skip_reason="Failure protected"
-              elif [[ "$DELETE_MODE" == "Delete older than 48 hours (except fail)" && ! "$current_updated" < "$cutoff" ]]; then
+              elif [[ "$effective_mode" == "Delete older than 48 hours (except fail)" && ! "$current_updated" < "$cutoff" ]]; then
                 skip_reason="Within 48-hour retention"
               fi
 
