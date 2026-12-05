@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       delete_mode:
-        description: 'Choose what to do with completed workflow runs'
+        description: 'Choose workflow deletion (can''t be undone)'
         type: choice
         required: true
         default: 'Preview'
