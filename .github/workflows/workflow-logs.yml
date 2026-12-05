@@ -1,4 +1,4 @@
-name: 0 - Count Available Workflow Runs
+name: 0 - Workflow Run Cleanup Dry Run
 
 on:
   workflow_dispatch:
@@ -7,78 +7,60 @@ permissions:
   actions: read
 
 jobs:
-  Count-Workflow-Runs:
+  dry-run:
     runs-on: ${{ vars.RUNS_ON }}
 
     steps:
-      - name: Scan workflows and runs
+      - name: Analyse workflow runs
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          echo "Scanning repository: $GITHUB_REPOSITORY"
-          echo ""
+          set -euo pipefail
 
-          # Count workflow definitions
-          workflow_count=$(gh api --paginate \
-            --jq '.workflows[] | .id' \
-            "repos/$GITHUB_REPOSITORY/actions/workflows?per_page=100" \
-            | wc -l | tr -d ' ')
+          cutoff=$(date -u -d '7 days ago' '+%Y-%m-%dT%H:%M:%SZ')
 
-          # Count workflow runs by conclusion or current status
-          run_summary=$(gh api --paginate \
-            --jq '.workflow_runs[] | (.conclusion // .status)' \
-            "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100" \
-            | awk '
-                {
-                  total++
-                  counts[$0]++
-                  if ($0 == "success") passed++
-                  if ($0 == "failure") failed++
-                }
-                END {
-                  printf "Total runs:  %d\n", total
-                  printf "Passed:      %d\n", passed
-                  printf "Failed:      %d\n", failed
-                  printf "Other:       %d\n", total-passed-failed
+          ready=0
+          keep=0
 
-                  for (status in counts) {
-                    if (status != "success" && status != "failure")
-                      printf "%-13s %d\n", status ":", counts[status]
-                  }
-                }')
+          echo "Scanning workflow runs..."
+          echo "Cutoff: $cutoff"
+          echo
 
-          # Retrieve failed workflow runs
-          failed_runs=$(gh api --paginate \
-            --jq '.workflow_runs[]
-              | select(.conclusion == "failure")
-              | [.name, .created_at, (.id | tostring), .html_url]
-              | @tsv' \
-            "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100")
+          while IFS=$'\t' read -r run_id created_at status conclusion; do
+            if [[ "$status" == "completed" && "$created_at" < "$cutoff" ]]; then
+              ((ready+=1))
+            else
+              ((keep+=1))
+            fi
+          done < <(
+            gh api --paginate \
+              --jq '.workflow_runs[] | [.id, .created_at, .status, (.conclusion // "none")] | @tsv' \
+              "repos/$GITHUB_REPOSITORY/actions/runs?per_page=100"
+          )
 
-          echo "================================"
-          echo "WORKFLOW INVENTORY"
-          echo "================================"
-          echo "Workflow definitions: $workflow_count"
-          echo "$run_summary"
+          total=$((ready + keep))
 
-          echo ""
-          echo "================================"
-          echo "FAILED WORKFLOW RUNS"
-          echo "================================"
+          echo "Workflow run cleanup preview"
+          echo "----------------------------"
+          echo "Ready to delete: $ready"
+          echo "Do not delete:   $keep"
+          echo "Total scanned:   $total"
+          echo
+          echo "DRY RUN ONLY - no workflow runs have been deleted."
 
-          if [ -z "$failed_runs" ]; then
-            echo "No failed workflow runs found."
-          else
-            while IFS=$'\t' read -r name created_at run_id url; do
-              date="${created_at%%T*}"
-
-              echo ""
-              echo "Workflow: $name"
-              echo "Date:     $date"
-              echo "Run ID:   $run_id"
-              echo "URL:      $url"
-            done <<< "$failed_runs"
-          fi
-
-          echo ""
-          echo "================================"
+          {
+            echo "## Workflow Run Cleanup Dry Run"
+            echo
+            echo "Runs older than seven days are eligible only if they have completed."
+            echo
+            echo "**Cutoff:** \`$cutoff\`"
+            echo
+            echo "| Category | Runs | Rule |"
+            echo "|:---|---:|:---|"
+            echo "| Ready to delete | $ready | Completed and older than 7 days |"
+            echo "| Do not delete | $keep | Recent or not completed |"
+            echo "| **Total scanned** | **$total** | |"
+            echo
+            echo "> Dry run only. Nothing has been deleted."
+          } >> "$GITHUB_STEP_SUMMARY"
