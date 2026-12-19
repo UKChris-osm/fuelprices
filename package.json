@@ -6,6 +6,7 @@
   "type": "module",
   "packageManager": "bun@1.4.5",
   "scripts": {
+    "check:lint": "bun lint",
     "check:types": "bun check",
     "check:freeola": "bun run scripts/freeola.ts",
     "build:download": "bun run scripts/download-csv.ts",
