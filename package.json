@@ -4,7 +4,7 @@
   "description": "Fuel price information across the UK.",
   "private": false,
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "check:lint": "bun lint",
     "check:types": "bun check",
